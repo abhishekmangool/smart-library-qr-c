@@ -1,0 +1,528 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SmartLib Desk — QR-Based Library Entry Management</title>
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+  <!-- =================================================================== -->
+  <!-- LOGIN VIEW                                                          -->
+  <!-- =================================================================== -->
+  <section id="login-view" class="login-screen">
+    <div class="login-card">
+      <div class="login-brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="3" width="7" height="7" rx="1"/>
+            <rect x="14" y="3" width="7" height="7" rx="1"/>
+            <rect x="3" y="14" width="7" height="7" rx="1"/>
+            <path d="M14 14h3v3h-3zM20 14v3h-3M14 20h7"/>
+          </svg>
+        </div>
+        <div>
+          <h1>SmartLib Desk</h1>
+          <p class="subtitle">QR-Based Library Entry Management System</p>
+        </div>
+      </div>
+
+      <div class="demo-notice">
+        <strong>Administrator-Only Portal</strong>
+        <span>Students present their college ID card QR code at the desk camera — no student app or login required.</span>
+      </div>
+
+      <form id="login-form" class="form-stack" autocomplete="off">
+        <div class="field">
+          <label for="login-username">Administrator Username</label>
+          <input id="login-username" name="username" type="text" placeholder="Enter username" required />
+        </div>
+        <div class="field">
+          <label for="login-password">Password</label>
+          <input id="login-password" name="password" type="password" placeholder="Enter password" required />
+        </div>
+
+        <div id="login-error" class="alert alert-error hidden" role="alert"></div>
+
+        <button type="submit" id="login-submit-btn" class="btn btn-primary btn-full">
+          Sign In to Library Desk
+        </button>
+      </form>
+
+      <div class="demo-credentials-box">
+        <div>
+          <span class="label-muted">Demo Credentials:</span>
+          <code>admin</code> / <code>library2026</code>
+        </div>
+        <button type="button" id="fill-demo-creds" class="btn btn-ghost btn-sm">Auto-fill</button>
+      </div>
+
+      <div class="login-footer">
+        <span id="login-health-dot" class="status-dot dot-pending"></span>
+        <span id="login-health-text">Checking C backend connection...</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- =================================================================== -->
+  <!-- MAIN DASHBOARD SHELL                                                -->
+  <!-- =================================================================== -->
+  <div id="app-view" class="app-shell hidden">
+    <!-- Mobile overlay -->
+    <div id="sidebar-backdrop" class="sidebar-backdrop hidden"></div>
+
+    <!-- Sidebar -->
+    <aside id="sidebar" class="sidebar" aria-label="Main Navigation">
+      <div class="sidebar-header">
+        <div class="brand-icon brand-icon-sm" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="3" width="7" height="7" rx="1"/>
+            <rect x="14" y="3" width="7" height="7" rx="1"/>
+            <rect x="3" y="14" width="7" height="7" rx="1"/>
+            <path d="M14 14h3v3h-3zM20 14v3h-3M14 20h7"/>
+          </svg>
+        </div>
+        <div>
+          <div class="sidebar-title">SmartLib Desk</div>
+          <div class="sidebar-subtitle">Library Entry System</div>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav">
+        <button type="button" class="nav-item active" data-view="scanner">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/>
+            <rect x="7" y="7" width="10" height="10" rx="1"/>
+          </svg>
+          <span>Scanner &amp; Desk</span>
+        </button>
+
+        <button type="button" class="nav-item" data-view="history">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 3"/>
+          </svg>
+          <span>Entry History</span>
+        </button>
+
+        <button type="button" class="nav-item" data-view="reports">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M3 3v18h18"/><path d="M7 16v-5M12 16V8M17 16v-8"/>
+          </svg>
+          <span>Reports &amp; Usage</span>
+        </button>
+
+        <div class="nav-divider"></div>
+
+        <button type="button" id="open-demo-qr-btn" class="nav-item nav-item-accent">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="3" width="8" height="8"/><rect x="13" y="3" width="8" height="8"/>
+            <rect x="3" y="13" width="8" height="8"/><path d="M13 13h4v4h-4zM19 17v4h-4"/>
+          </svg>
+          <span>Demo Test QR Cards</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="system-badge">
+          <div class="system-badge-row">
+            <span id="backend-status-dot" class="status-dot dot-ok"></span>
+            <span id="backend-status-label">C Backend Online</span>
+          </div>
+          <div id="lookup-mode-label" class="system-badge-sub">Demo Local SQLite</div>
+        </div>
+
+        <div class="admin-profile">
+          <div class="admin-avatar" aria-hidden="true">A</div>
+          <div class="admin-meta">
+            <div id="admin-name-label" class="admin-name">admin</div>
+            <div class="admin-role">Library Administrator</div>
+          </div>
+          <button type="button" id="logout-btn" class="btn-icon" title="Sign Out" aria-label="Sign Out">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Content -->
+    <div class="main-area">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" id="mobile-menu-btn" class="btn-icon mobile-only" aria-label="Open Navigation">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/>
+            </svg>
+          </button>
+          <div>
+            <h2 id="page-title" class="page-title">QR Scanner &amp; Entry Desk</h2>
+            <p id="page-subtitle" class="page-subtitle">Present student ID card QR code to the fixed desk webcam</p>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <div id="global-scan-pill" class="pill pill-neutral">
+            <span class="pill-dot"></span>
+            <span id="global-scan-pill-text">Scanner Standby</span>
+          </div>
+          <div class="clock-box">
+            <span id="live-date">--</span>
+            <strong id="live-time">--:--:--</strong>
+          </div>
+        </div>
+      </header>
+
+      <main class="content-body">
+        <!-- =============================================================== -->
+        <!-- VIEW 1: SCANNER & DESK (DEFAULT)                                -->
+        <!-- =============================================================== -->
+        <section id="view-scanner" class="view-section active">
+          <!-- KPI Row -->
+          <div class="kpi-grid">
+            <div class="kpi-card">
+              <div class="kpi-label">Total Entries Today</div>
+              <div id="kpi-total-today" class="kpi-value">0</div>
+              <div class="kpi-foot">Recorded in library SQLite DB</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Unique Students Today</div>
+              <div id="kpi-unique-today" class="kpi-value">0</div>
+              <div class="kpi-foot">Distinct student references</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Camera Scanner Status</div>
+              <div id="kpi-scanner-status" class="kpi-value kpi-value-sm">Standby</div>
+              <div id="kpi-scanner-sub" class="kpi-foot">Click Start Scanning to activate</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Duplicate Suppression</div>
+              <div id="kpi-cooldown" class="kpi-value kpi-value-sm">15s</div>
+              <div class="kpi-foot">Cooldown per ID card presentation</div>
+            </div>
+          </div>
+
+          <!-- Scanner + Result Split -->
+          <div class="desk-grid">
+            <!-- Left: Live Camera & Manual Fallback -->
+            <div class="desk-col-left">
+              <div class="card">
+                <div class="card-header">
+                  <div>
+                    <h3>Fixed Desk Webcam Scanner</h3>
+                    <p class="card-hint">Decodes token-only QR codes from the back of student ID cards</p>
+                  </div>
+                  <div class="scanner-controls">
+                    <select id="camera-select" class="select-input hidden" aria-label="Select camera"></select>
+                    <button type="button" id="start-scan-btn" class="btn btn-primary">
+                      Start Scanning
+                    </button>
+                    <button type="button" id="stop-scan-btn" class="btn btn-outline hidden">
+                      Stop Scanning
+                    </button>
+                  </div>
+                </div>
+
+                <div id="camera-viewport" class="camera-viewport">
+                  <video id="scanner-video" autoplay playsinline muted></video>
+                  <canvas id="scanner-canvas" class="hidden"></canvas>
+
+                  <!-- Scan reticle overlay -->
+                  <div id="scan-reticle" class="scan-reticle hidden">
+                    <div class="reticle-frame">
+                      <span class="corner tl"></span>
+                      <span class="corner tr"></span>
+                      <span class="corner bl"></span>
+                      <span class="corner br"></span>
+                      <div class="scan-line"></div>
+                    </div>
+                    <div class="reticle-caption">Hold QR code steady inside the frame</div>
+                  </div>
+
+                  <!-- Standby / Error overlay -->
+                  <div id="camera-placeholder" class="camera-placeholder">
+                    <div class="placeholder-icon">
+                      <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+                        <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+                        <circle cx="12" cy="13" r="4"/>
+                      </svg>
+                    </div>
+                    <h4 id="camera-placeholder-title">Webcam Preview Off</h4>
+                    <p id="camera-placeholder-text">
+                      Click <strong>Start Scanning</strong> to turn on the administrator desk webcam and read student ID QR codes.
+                    </p>
+                  </div>
+                </div>
+
+                <div id="camera-error-banner" class="alert alert-error hidden" role="alert"></div>
+
+                <div class="scanner-footnote">
+                  <span>Security rule: QR code carries only a unique token (e.g., <code>LIB-7F3A92K</code>), never personal data.</span>
+                  <button type="button" id="inline-demo-qr-link" class="link-btn">Open Demo Test QR Cards</button>
+                </div>
+              </div>
+
+              <!-- Manual Admission Number Fallback -->
+              <div class="card">
+                <div class="card-header">
+                  <div>
+                    <h3>Manual Admission-Number Fallback</h3>
+                    <p class="card-hint">Backup entry if camera, lighting, or printed QR card is unavailable</p>
+                  </div>
+                  <span class="badge badge-neutral">Backup Process</span>
+                </div>
+                <form id="manual-entry-form" class="manual-form">
+                  <input
+                    id="manual-admission-input"
+                    type="text"
+                    placeholder="Enter Admission No. (e.g., ADM2026001)"
+                    autocomplete="off"
+                    required
+                  />
+                  <button type="submit" id="manual-entry-btn" class="btn btn-secondary">
+                    Verify &amp; Log Entry
+                  </button>
+                </form>
+              </div>
+            </div>
+
+            <!-- Right: Student Lookup Result + Recent Entries -->
+            <div class="desk-col-right">
+              <div id="scan-result-card" class="card result-card result-idle">
+                <div class="card-header">
+                  <div>
+                    <h3>Verification &amp; Entry Status</h3>
+                    <p class="card-hint">Retrieved from authorised student lookup module</p>
+                  </div>
+                  <span id="result-badge" class="badge badge-neutral">Awaiting Scan</span>
+                </div>
+
+                <div id="result-banner" class="result-banner">
+                  Ready for student ID card presentation. No visit recorded yet in this session.
+                </div>
+
+                <div id="student-details-panel" class="student-details hidden">
+                  <div class="student-identity">
+                    <div id="res-avatar" class="student-avatar">S</div>
+                    <div>
+                      <div id="res-name" class="student-name">--</div>
+                      <div id="res-adm" class="student-adm">--</div>
+                    </div>
+                  </div>
+                  <dl class="details-grid">
+                    <div>
+                      <dt>Department</dt>
+                      <dd id="res-dept">--</dd>
+                    </div>
+                    <div>
+                      <dt>Class / Section</dt>
+                      <dd id="res-class">--</dd>
+                    </div>
+                    <div>
+                      <dt>Entry Date &amp; Time</dt>
+                      <dd id="res-time">--</dd>
+                    </div>
+                    <div>
+                      <dt>Visit Log Reference</dt>
+                      <dd id="res-visit-id">--</dd>
+                    </div>
+                  </dl>
+                </div>
+              </div>
+
+              <!-- Recent Entries Table -->
+              <div class="card">
+                <div class="card-header">
+                  <div>
+                    <h3>Recent Library Entries</h3>
+                    <p class="card-hint">Most recent verified arrivals</p>
+                  </div>
+                  <button type="button" id="go-history-btn" class="link-btn">View All History &rarr;</button>
+                </div>
+                <div class="table-wrap">
+                  <table class="data-table">
+                    <thead>
+                      <tr>
+                        <th>Student</th>
+                        <th>Adm. No.</th>
+                        <th>Time</th>
+                        <th>Method</th>
+                      </tr>
+                    </thead>
+                    <tbody id="recent-entries-body">
+                      <tr><td colspan="4" class="empty-cell">Loading recent entries...</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- =============================================================== -->
+        <!-- VIEW 2: ENTRY HISTORY                                           -->
+        <!-- =============================================================== -->
+        <section id="view-history" class="view-section hidden">
+          <div class="card">
+            <div class="card-header history-header">
+              <div>
+                <h3>Library Entry History</h3>
+                <p class="card-hint">Search by student name or admission number, and filter by entry date (newest first)</p>
+              </div>
+              <span id="history-count-badge" class="badge badge-neutral">0 records</span>
+            </div>
+
+            <div class="filter-bar">
+              <div class="filter-group filter-grow">
+                <label for="history-search" class="sr-only">Search student name or admission number</label>
+                <input id="history-search" type="search" placeholder="Search by student name or admission number (e.g., Aarav or ADM2026001)..." />
+              </div>
+              <div class="filter-group">
+                <label for="history-date" class="sr-only">Filter by date</label>
+                <input id="history-date" type="date" />
+              </div>
+              <button type="button" id="history-today-btn" class="btn btn-outline">Today</button>
+              <button type="button" id="history-clear-btn" class="btn btn-ghost">Clear</button>
+              <button type="button" id="history-refresh-btn" class="btn btn-primary">Search</button>
+            </div>
+
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Visit ID</th>
+                    <th>Student Name</th>
+                    <th>Admission No.</th>
+                    <th>Department</th>
+                    <th>Class / Section</th>
+                    <th>Entry Timestamp</th>
+                    <th>Method</th>
+                  </tr>
+                </thead>
+                <tbody id="history-table-body">
+                  <tr><td colspan="7" class="empty-cell">Loading entry history...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- =============================================================== -->
+        <!-- VIEW 3: REPORTS & ANALYTICS                                     -->
+        <!-- =============================================================== -->
+        <section id="view-reports" class="view-section hidden">
+          <div class="kpi-grid">
+            <div class="kpi-card">
+              <div class="kpi-label">Total Entries Today</div>
+              <div id="rep-total-today" class="kpi-value">0</div>
+              <div class="kpi-foot">Current calendar day</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Unique Visitors Today</div>
+              <div id="rep-unique-today" class="kpi-value">0</div>
+              <div class="kpi-foot">Distinct students today</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">7-Day Total Entries</div>
+              <div id="rep-7day-total" class="kpi-value">0</div>
+              <div class="kpi-foot">Rolling 7-day window</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Peak Daily Volume</div>
+              <div id="rep-peak-day" class="kpi-value kpi-value-sm">--</div>
+              <div id="rep-peak-sub" class="kpi-foot">Highest day in last 7 days</div>
+            </div>
+          </div>
+
+          <div class="reports-grid">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3>7-Day Library Usage Trend</h3>
+                  <p class="card-hint">Daily total entries and unique students over the last 7 days</p>
+                </div>
+                <div class="chart-legend">
+                  <span class="legend-item"><span class="legend-swatch swatch-primary"></span> Total Entries</span>
+                  <span class="legend-item"><span class="legend-swatch swatch-secondary"></span> Unique Students</span>
+                </div>
+              </div>
+              <div id="usage-chart-container" class="chart-container"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3>Department Breakdown (7 Days)</h3>
+                  <p class="card-hint">Entries grouped by student department</p>
+                </div>
+              </div>
+              <div id="dept-breakdown-list" class="dept-list"></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>Daily Visitor Statistics Table</h3>
+                <p class="card-hint">Structured summary from SQLite visit logs</p>
+              </div>
+              <button type="button" id="reports-refresh-btn" class="btn btn-outline btn-sm">Refresh Report</button>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Day</th>
+                    <th>Total Entries</th>
+                    <th>Unique Students</th>
+                  </tr>
+                </thead>
+                <tbody id="daily-stats-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- =================================================================== -->
+  <!-- DEMO TEST QR MODAL (TESTING FACILITY ONLY)                          -->
+  <!-- =================================================================== -->
+  <div id="demo-qr-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="demo-modal-title">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <div>
+          <h3 id="demo-modal-title">Demo Test QR Codes (Testing Facility Only)</h3>
+          <p class="card-hint">
+            Fictional student records simulated in local SQLite. In production, permanent QR codes are printed on the back of physical college ID cards.
+          </p>
+        </div>
+        <button type="button" id="close-demo-modal" class="btn-icon" aria-label="Close modal">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="modal-body">
+        <div class="demo-warning-banner">
+          <strong>How to test webcam scanning:</strong> Start the webcam scanner on the dashboard, then display one of these QR codes on a phone screen or second display (or print this page) and hold it in front of your laptop camera. Each QR code encodes <strong>only the unique token</strong> (no personal details).
+        </div>
+
+        <div id="demo-qr-grid" class="demo-qr-grid"></div>
+
+        <h4 class="modal-section-heading">Negative / Error Acceptance Test Cases</h4>
+        <div id="demo-error-qr-grid" class="demo-qr-grid"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/vendor/jsQR.js"></script>
+  <script src="/vendor/qrcode.min.js"></script>
+  <script src="/js/api.js"></script>
+  <script src="/js/scanner.js"></script>
+  <script src="/js/reports.js"></script>
+  <script src="/js/app.js"></script>
+</body>
+</html>

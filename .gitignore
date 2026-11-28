@@ -1,0 +1,4 @@
+*.o
+*.exe
+database/*.db
+.DS_Store

@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SmartLib Desk — Project Source Code Viewer</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #2dd4bf;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      padding: 0.9rem 1.25rem;
+      background: #020617;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+    }
+    header h1 { margin: 0; font-size: 1.05rem; }
+    header p { margin: 0.15rem 0 0; font-size: 0.8rem; color: var(--muted); }
+    .actions { display: flex; gap: 0.5rem; align-items: center; }
+    a.btn, button.btn {
+      padding: 0.45rem 0.85rem;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--panel);
+      color: var(--text);
+      text-decoration: none;
+      font-size: 0.84rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    a.btn-primary { background: #0f766e; border-color: #0f766e; }
+    .layout {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 240px minmax(0, 1fr);
+      min-height: 0;
+    }
+    aside {
+      border-right: 1px solid var(--border);
+      padding: 0.85rem;
+      background: #0b1220;
+      overflow-y: auto;
+    }
+    .file-btn {
+      width: 100%;
+      text-align: left;
+      background: transparent;
+      border: none;
+      color: #cbd5e1;
+      padding: 0.5rem 0.65rem;
+      border-radius: 6px;
+      font-family: Consolas, monospace;
+      font-size: 0.82rem;
+      cursor: pointer;
+      display: block;
+      margin-bottom: 0.2rem;
+    }
+    .file-btn:hover { background: var(--panel); }
+    .file-btn.active { background: #0f766e; color: #ffffff; font-weight: 700; }
+    main {
+      padding: 1rem 1.2rem;
+      overflow: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+    }
+    .code-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.5rem;
+    }
+    .code-title { font-family: Consolas, monospace; font-size: 0.92rem; color: var(--accent); }
+    pre {
+      margin: 0;
+      padding: 1rem;
+      background: #020617;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-family: Consolas, "Cascadia Code", monospace;
+      font-size: 0.8rem;
+      line-height: 1.5;
+      overflow-x: auto;
+      white-space: pre;
+      color: #e2e8f0;
+    }
+    @media (max-width: 760px) {
+      .layout { grid-template-columns: 1fr; }
+      aside { border-right: none; border-bottom: 1px solid var(--border); display: flex; flex-wrap: wrap; gap: 0.35rem; }
+      .file-btn { width: auto; margin: 0; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>SmartLib Desk — C &amp; SQL Source Code Viewer</h1>
+      <p>QR-Based Smart Library Entry Management System (B.Tech C Programming Project)</p>
+    </div>
+    <div class="actions">
+      <a href="/" class="btn btn-primary">Open Live App</a>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside id="file-list">Loading files...</aside>
+    <main>
+      <div class="code-header">
+        <span id="current-file" class="code-title">Select a file</span>
+        <button id="copy-btn" class="btn" type="button">Copy Code</button>
+      </div>
+      <pre id="code-view">Loading source code...</pre>
+    </main>
+  </div>
+
+  <script>
+    const fileListEl = document.getElementById("file-list");
+    const currentFileEl = document.getElementById("current-file");
+    const codeViewEl = document.getElementById("code-view");
+    const copyBtn = document.getElementById("copy-btn");
+
+    async function loadFile(name) {
+      document.querySelectorAll(".file-btn").forEach((b) => {
+        b.classList.toggle("active", b.dataset.file === name);
+      });
+      currentFileEl.textContent = name;
+      codeViewEl.textContent = "Loading...";
+      const res = await fetch(`/api/source?file=${encodeURIComponent(name)}`);
+      const data = await res.json();
+      codeViewEl.textContent = data.ok || data.success ? data.content : (data.message || "Error");
+    }
+
+    copyBtn.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(codeViewEl.textContent);
+        copyBtn.textContent = "Copied!";
+        setTimeout(() => (copyBtn.textContent = "Copy Code"), 1500);
+      } catch (_) {}
+    });
+
+    (async function init() {
+      const res = await fetch("/api/source");
+      const data = await res.json();
+      const files = data.files || [];
+      fileListEl.innerHTML = "";
+      files.forEach((f) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "file-btn";
+        btn.dataset.file = f;
+        btn.textContent = f;
+        btn.addEventListener("click", () => loadFile(f));
+        fileListEl.appendChild(btn);
+      });
+      if (files.length > 0) loadFile(files[0]);
+    })();
+  </script>
+</body>
+</html>
