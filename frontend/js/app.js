@@ -384,13 +384,11 @@
 
     if (res.status === 409 || data.code === "DUPLICATE_SCAN") {
       flashReticle("reticle-warning");
-      renderScanResult(
-        "warning",
-        "Duplicate Suppressed",
-        data.message || "Entry already recorded.",
-        null,
-        null
-      );
+      resultCard.classList.remove("result-idle", "result-success", "result-warning", "result-error");
+      resultCard.classList.add("result-warning");
+      resultBadge.className = "badge badge-warning";
+      resultBadge.textContent = "Duplicate Suppressed";
+      resultBanner.textContent = data.message || "Entry already recorded.";
       return;
     }
 

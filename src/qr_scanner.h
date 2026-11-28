@@ -12,7 +12,7 @@
  * and prevents repeated entries while a card remains in front of the camera.
  */
 
-#define QR_DEFAULT_COOLDOWN_SECONDS 15
+#define QR_DEFAULT_COOLDOWN_SECONDS 8
 
 typedef enum {
     QR_VALID = 0,

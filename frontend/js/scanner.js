@@ -12,10 +12,11 @@ window.WebcamScanner = (function () {
   let rafId = null;
   let scanning = false;
   let processingRequest = false;
-  let lastDecodedToken = "";
-  let lastDecodedAt = 0;
+  let activeVisibleToken = "";
+  let lastSeenTokenAt = 0;
 
-  const CLIENT_THROTTLE_MS = 2500;
+  /* Require the card to leave the camera view for 1.5s before re-scanning the same token */
+  const ABSENCE_RESET_MS = 1500;
 
   let videoEl = null;
   let canvasEl = null;
@@ -84,8 +85,8 @@ window.WebcamScanner = (function () {
       await videoEl.play();
 
       scanning = true;
-      lastDecodedToken = "";
-      lastDecodedAt = 0;
+      activeVisibleToken = "";
+      lastSeenTokenAt = 0;
 
       if (onStatusChange) onStatusChange("active");
       rafId = requestAnimationFrame(scanFrame);
@@ -134,15 +135,13 @@ window.WebcamScanner = (function () {
         const imageData = ctx.getImageData(0, 0, w, h);
         if (typeof window.jsQR === "function") {
           const code = window.jsQR(imageData.data, w, h, { inversionAttempts: "attemptBoth" });
+          const now = Date.now();
           if (code && code.data) {
             const token = code.data.trim();
-            const now = Date.now();
-            const sameTokenRecently =
-              token === lastDecodedToken && now - lastDecodedAt < CLIENT_THROTTLE_MS;
+            lastSeenTokenAt = now;
 
-            if (!sameTokenRecently) {
-              lastDecodedToken = token;
-              lastDecodedAt = now;
+            if (token !== activeVisibleToken) {
+              activeVisibleToken = token;
               processingRequest = true;
               try {
                 if (onTokenDetected) {
@@ -152,6 +151,8 @@ window.WebcamScanner = (function () {
                 processingRequest = false;
               }
             }
+          } else if (activeVisibleToken && now - lastSeenTokenAt >= ABSENCE_RESET_MS) {
+            activeVisibleToken = "";
           }
         }
       }
