@@ -1,5 +1,8 @@
 
 #ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0600
 #endif
@@ -1069,6 +1072,13 @@ static int is_same_origin(const char *origin, const char *host) {
     return str_casecmp(origin_host, host) == 0;
 }
 
+static void format_ipv4(struct in_addr addr, char *out, size_t out_size) {
+    unsigned long v = (unsigned long)ntohl(addr.s_addr);
+    snprintf(out, out_size, "%lu.%lu.%lu.%lu",
+             (v >> 24) & 0xfful, (v >> 16) & 0xfful,
+             (v >> 8) & 0xfful, v & 0xfful);
+}
+
 static void handle_client(SOCKET client_sock) {
     /* Resolve peer IP for rate limiting and security audit logs */
     snprintf(g_req_client_ip, sizeof(g_req_client_ip), "127.0.0.1");
@@ -1079,7 +1089,7 @@ static void handle_client(SOCKET client_sock) {
     socklen_t peer_len = (socklen_t)sizeof(peer);
 #endif
     if (getpeername(client_sock, (struct sockaddr *)&peer, &peer_len) == 0) {
-        snprintf(g_req_client_ip, sizeof(g_req_client_ip), "%s", inet_ntoa(peer.sin_addr));
+        format_ipv4(peer.sin_addr, g_req_client_ip, sizeof(g_req_client_ip));
     }
     g_req_is_https = 0;
 
@@ -1322,13 +1332,18 @@ int server_start(int port, const char *frontend_dir, int allow_lan) {
     if (allow_lan) {
         char hostname[256];
         if (gethostname(hostname, sizeof(hostname)) == 0) {
-            struct hostent *he = gethostbyname(hostname);
-            if (he && he->h_addr_list) {
-                for (int i = 0; he->h_addr_list[i] != NULL; i++) {
-                    struct in_addr in;
-                    memcpy(&in, he->h_addr_list[i], sizeof(in));
-                    printf("[server] LAN/Container bind URL: http://%s:%d\n", inet_ntoa(in), port);
+            struct addrinfo hints, *res = NULL, *p = NULL;
+            memset(&hints, 0, sizeof(hints));
+            hints.ai_family = AF_INET;
+            hints.ai_socktype = SOCK_STREAM;
+            if (getaddrinfo(hostname, NULL, &hints, &res) == 0) {
+                for (p = res; p != NULL; p = p->ai_next) {
+                    struct sockaddr_in *ipv4 = (struct sockaddr_in *)p->ai_addr;
+                    char ip_str[32];
+                    format_ipv4(ipv4->sin_addr, ip_str, sizeof(ip_str));
+                    printf("[server] LAN/Container bind URL: http://%s:%d\n", ip_str, port);
                 }
+                freeaddrinfo(res);
             }
         }
     }
