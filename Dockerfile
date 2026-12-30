@@ -6,7 +6,7 @@ COPY vendor ./vendor
 
 RUN gcc -O2 -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION -w -c vendor/sqlite3/sqlite3.c -o sqlite3.o && \
     gcc -std=gnu99 -O2 -Wall -Wextra -Isrc -Ivendor/sqlite3 \
-        src/main.c src/server.c src/qr_scanner.c src/student_lookup.c src/library_db.c src/reports.c \
+        src/main.c src/server.c src/security.c src/qr_scanner.c src/student_lookup.c src/library_db.c src/reports.c \
         sqlite3.o -o library_server
 
 FROM debian:bookworm-slim

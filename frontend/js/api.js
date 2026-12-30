@@ -2,23 +2,24 @@
  * api.js
  * ------
  * Lightweight fetch wrapper for communicating with the C HTTP backend.
- * Manages the administrator demo session token in sessionStorage.
+ * Session authentication uses an HttpOnly SameSite=Strict cookie (`smartlib_sid`),
+ * while `sessionStorage` stores only the anti-CSRF token and display username.
  */
 window.LibraryAPI = (function () {
-  const TOKEN_KEY = "smartlib_admin_token";
+  const CSRF_KEY = "smartlib_csrf_token";
   const USER_KEY = "smartlib_admin_user";
 
   function getToken() {
-    return sessionStorage.getItem(TOKEN_KEY) || "";
+    return sessionStorage.getItem(CSRF_KEY) || "";
   }
 
-  function setSession(token, username) {
-    sessionStorage.setItem(TOKEN_KEY, token);
+  function setSession(csrfToken, username) {
+    sessionStorage.setItem(CSRF_KEY, csrfToken || "");
     sessionStorage.setItem(USER_KEY, username || "admin");
   }
 
   function clearSession() {
-    sessionStorage.removeItem(TOKEN_KEY);
+    sessionStorage.removeItem(CSRF_KEY);
     sessionStorage.removeItem(USER_KEY);
   }
 
@@ -27,15 +28,22 @@ window.LibraryAPI = (function () {
   }
 
   async function request(path, options = {}) {
+    const method = (options.method || "GET").toUpperCase();
     const headers = Object.assign({ "Content-Type": "application/json" }, options.headers || {});
-    const token = getToken();
-    if (token) {
-      headers["Authorization"] = `Bearer ${token}`;
+    const csrf = getToken();
+    if (csrf && method !== "GET" && method !== "HEAD") {
+      headers["X-CSRF-Token"] = csrf;
     }
 
     let response;
     try {
-      response = await fetch(path, Object.assign({}, options, { headers }));
+      response = await fetch(
+        path,
+        Object.assign({}, options, {
+          headers,
+          credentials: "same-origin",
+        })
+      );
     } catch (networkErr) {
       const err = new Error("Cannot reach the C backend server. Ensure library_server.exe is running.");
       err.status = 0;

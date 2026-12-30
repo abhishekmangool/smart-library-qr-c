@@ -1,3 +1,4 @@
+
 #ifdef _WIN32
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0600
@@ -25,6 +26,7 @@ typedef int SOCKET;
 #include "library_db.h"
 #include "qr_scanner.h"
 #include "reports.h"
+#include "security.h"
 #include "student_lookup.h"
 
 #include <ctype.h>
@@ -38,13 +40,10 @@ typedef int SOCKET;
 #define MAX_SESSIONS       16
 #define SESSION_TTL_SEC    28800 /* 8 hours */
 
-/* Clearly documented demo-only administrator credentials */
-#define DEMO_ADMIN_USER "admin"
-#define DEMO_ADMIN_PASS "library2026"
-
 typedef struct {
     char   token[65];
-    char   username[32];
+    char   csrf_token[33];
+    char   username[64];
     time_t expires_at;
     int    active;
 } AdminSession;
@@ -53,6 +52,8 @@ static volatile int g_running = 0;
 static SOCKET g_listen_sock = INVALID_SOCKET;
 static char g_frontend_dir[512] = "frontend";
 static AdminSession g_sessions[MAX_SESSIONS];
+static int g_req_is_https = 0;
+static char g_req_client_ip[64] = "127.0.0.1";
 
 /* -------------------------------------------------------------------------- */
 /* Utility helpers                                                            */
@@ -206,25 +207,9 @@ static int json_extract_string(const char *json, const char *key, char *out, siz
 /* Session management                                                         */
 /* -------------------------------------------------------------------------- */
 
-static void generate_session_token(char *out_token, size_t size) {
-    static const char hex[] = "0123456789abcdef";
-#ifdef _WIN32
-    LARGE_INTEGER perf;
-    QueryPerformanceCounter(&perf);
-    unsigned int seed = (unsigned int)(time(NULL) ^ perf.LowPart ^ GetCurrentProcessId());
-#else
-    unsigned int seed = (unsigned int)(time(NULL) ^ (unsigned long)getpid() ^ (unsigned long)clock());
-#endif
-    srand(seed);
-
-    size_t len = (size > 48) ? 48 : (size - 1);
-    for (size_t i = 0; i < len; i++) {
-        out_token[i] = hex[rand() % 16];
-    }
-    out_token[len] = '\0';
-}
-
-static void create_session(const char *username, char *out_token, size_t token_size) {
+static void create_session(const char *username,
+                           char *out_token, size_t token_size,
+                           char *out_csrf, size_t csrf_size) {
     time_t now = time(NULL);
     int slot = 0;
     for (int i = 0; i < MAX_SESSIONS; i++) {
@@ -234,22 +219,52 @@ static void create_session(const char *username, char *out_token, size_t token_s
         }
     }
 
-    generate_session_token(out_token, token_size);
+    security_random_hex(out_token, token_size, 48);
+    security_random_hex(out_csrf, csrf_size, 32);
     memset(&g_sessions[slot], 0, sizeof(g_sessions[slot]));
     snprintf(g_sessions[slot].token, sizeof(g_sessions[slot].token), "%s", out_token);
+    snprintf(g_sessions[slot].csrf_token, sizeof(g_sessions[slot].csrf_token), "%s", out_csrf);
     snprintf(g_sessions[slot].username, sizeof(g_sessions[slot].username), "%s", username);
     g_sessions[slot].expires_at = now + SESSION_TTL_SEC;
     g_sessions[slot].active = 1;
 }
 
-static int validate_bearer_token(const char *auth_header) {
-    if (auth_header == NULL) return 0;
-    if (strncmp(auth_header, "Bearer ", 7) != 0 && strncmp(auth_header, "bearer ", 7) != 0) {
-        return 0;
+static void extract_cookie_sid(const char *cookie_header, char *out_sid, size_t out_size) {
+    out_sid[0] = '\0';
+    if (!cookie_header || cookie_header[0] == '\0') return;
+    const char *p = strstr(cookie_header, "smartlib_sid=");
+    if (!p) return;
+    p += 13;
+    size_t j = 0;
+    while (*p && *p != ';' && *p != ' ' && j + 1 < out_size) {
+        out_sid[j++] = *p++;
     }
-    const char *token = auth_header + 7;
-    while (*token == ' ') token++;
-    if (*token == '\0') return 0;
+    out_sid[j] = '\0';
+}
+
+/*
+ * Validate session from HttpOnly cookie (`smartlib_sid`) or Bearer header.
+ * Sets *out_used_cookie = 1 when authenticated via cookie (requiring CSRF check on POST).
+ */
+static int validate_session(const char *cookie_header, const char *auth_header,
+                            char *out_csrf, size_t csrf_size, int *out_used_cookie) {
+    char token[128] = {0};
+    int used_cookie = 0;
+
+    if (out_csrf && csrf_size > 0) out_csrf[0] = '\0';
+    if (out_used_cookie) *out_used_cookie = 0;
+
+    extract_cookie_sid(cookie_header, token, sizeof(token));
+    if (token[0] != '\0') {
+        used_cookie = 1;
+    } else if (auth_header != NULL &&
+               (strncmp(auth_header, "Bearer ", 7) == 0 || strncmp(auth_header, "bearer ", 7) == 0)) {
+        const char *bt = auth_header + 7;
+        while (*bt == ' ') bt++;
+        snprintf(token, sizeof(token), "%s", bt);
+    }
+
+    if (token[0] == '\0') return 0;
 
     time_t now = time(NULL);
     for (int i = 0; i < MAX_SESSIONS; i++) {
@@ -258,7 +273,11 @@ static int validate_bearer_token(const char *auth_header) {
                 g_sessions[i].active = 0;
                 continue;
             }
-            if (strcmp(g_sessions[i].token, token) == 0) {
+            if (security_constant_time_eq(g_sessions[i].token, token)) {
+                if (out_csrf && csrf_size > 0) {
+                    snprintf(out_csrf, csrf_size, "%s", g_sessions[i].csrf_token);
+                }
+                if (out_used_cookie) *out_used_cookie = used_cookie;
                 return 1;
             }
         }
@@ -266,15 +285,18 @@ static int validate_bearer_token(const char *auth_header) {
     return 0;
 }
 
-static void invalidate_bearer_token(const char *auth_header) {
-    if (auth_header == NULL) return;
-    if (strncmp(auth_header, "Bearer ", 7) != 0 && strncmp(auth_header, "bearer ", 7) != 0) {
-        return;
+static void invalidate_session(const char *cookie_header, const char *auth_header) {
+    char token[128] = {0};
+    extract_cookie_sid(cookie_header, token, sizeof(token));
+    if (token[0] == '\0' && auth_header != NULL &&
+        (strncmp(auth_header, "Bearer ", 7) == 0 || strncmp(auth_header, "bearer ", 7) == 0)) {
+        const char *bt = auth_header + 7;
+        while (*bt == ' ') bt++;
+        snprintf(token, sizeof(token), "%s", bt);
     }
-    const char *token = auth_header + 7;
-    while (*token == ' ') token++;
+    if (token[0] == '\0') return;
     for (int i = 0; i < MAX_SESSIONS; i++) {
-        if (g_sessions[i].active && strcmp(g_sessions[i].token, token) == 0) {
+        if (g_sessions[i].active && security_constant_time_eq(g_sessions[i].token, token)) {
             g_sessions[i].active = 0;
         }
     }
@@ -299,32 +321,50 @@ static int send_all(SOCKET sock, const char *data, int len) {
 static const char *status_text(int code) {
     switch (code) {
         case 200: return "OK";
+        case 301: return "Moved Permanently";
         case 400: return "Bad Request";
         case 401: return "Unauthorized";
         case 403: return "Forbidden";
         case 404: return "Not Found";
         case 405: return "Method Not Allowed";
         case 409: return "Conflict";
+        case 413: return "Payload Too Large";
+        case 429: return "Too Many Requests";
         case 500: return "Internal Server Error";
         case 503: return "Service Unavailable";
         default:  return "OK";
     }
 }
 
-static void send_json(SOCKET sock, int status_code, const char *json_body) {
+#define SECURITY_HEADERS \
+    "X-Content-Type-Options: nosniff\r\n" \
+    "X-Frame-Options: DENY\r\n" \
+    "Referrer-Policy: strict-origin-when-cross-origin\r\n" \
+    "Permissions-Policy: camera=(self), microphone=(), geolocation=()\r\n" \
+    "Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'\r\n"
+
+static void send_json_ex(SOCKET sock, int status_code, const char *extra_headers, const char *json_body) {
     int body_len = (int)strlen(json_body);
-    char header[512];
+    char header[1536];
+    const char *hsts = g_req_is_https ? "Strict-Transport-Security: max-age=31536000; includeSubDomains\r\n" : "";
+    const char *extra = extra_headers ? extra_headers : "";
     int hlen = snprintf(
         header, sizeof(header),
         "HTTP/1.1 %d %s\r\n"
         "Content-Type: application/json; charset=utf-8\r\n"
         "Content-Length: %d\r\n"
         "Cache-Control: no-store\r\n"
+        SECURITY_HEADERS
+        "%s%s"
         "Connection: close\r\n\r\n",
-        status_code, status_text(status_code), body_len);
+        status_code, status_text(status_code), body_len, hsts, extra);
 
     send_all(sock, header, hlen);
     send_all(sock, json_body, body_len);
+}
+
+static void send_json(SOCKET sock, int status_code, const char *json_body) {
+    send_json_ex(sock, status_code, "", json_body);
 }
 
 static void send_json_error(SOCKET sock, int status_code, const char *code, const char *message) {
@@ -357,8 +397,9 @@ static void serve_static_file(SOCKET sock, const char *url_path) {
         rel = "/index.html";
     }
 
-    /* Block directory traversal and backslashes */
-    if (strstr(rel, "..") != NULL || strchr(rel, '\\') != NULL) {
+    /* Block directory traversal, backslashes, and hidden dotfiles */
+    if (strstr(rel, "..") != NULL || strchr(rel, '\\') != NULL || strstr(rel, "/.") != NULL) {
+        security_log_event("EXPOSED_FILE_BLOCKED", g_req_client_ip, rel);
         send_json_error(sock, 403, "FORBIDDEN", "Invalid file path.");
         return;
     }
@@ -392,16 +433,20 @@ static void serve_static_file(SOCKET sock, const char *url_path) {
     size_t bytes_read = fread(buf, 1, (size_t)file_size, fp);
     fclose(fp);
 
-    char header[512];
+    char header[1536];
+    const char *hsts = g_req_is_https ? "Strict-Transport-Security: max-age=31536000; includeSubDomains\r\n" : "";
     int hlen = snprintf(
         header, sizeof(header),
         "HTTP/1.1 200 OK\r\n"
         "Content-Type: %s\r\n"
         "Content-Length: %lu\r\n"
         "Cache-Control: no-store\r\n"
+        SECURITY_HEADERS
+        "%s"
         "Connection: close\r\n\r\n",
         mime_type_for_path(fs_path),
-        (unsigned long)bytes_read);
+        (unsigned long)bytes_read,
+        hsts);
 
     send_all(sock, header, hlen);
     if (bytes_read > 0) {
@@ -458,6 +503,17 @@ static void append_enriched_visit_json(char *buf, size_t buf_size, size_t *pos, 
 }
 
 static void handle_login(SOCKET sock, const char *body) {
+    int retry_after = 0;
+    if (!security_check_rate_limit(g_req_client_ip, RATE_BUCKET_LOGIN, &retry_after)) {
+        security_log_event("LOGIN_RATE_LIMIT", g_req_client_ip, "Too many failed login attempts");
+        char extra[64];
+        snprintf(extra, sizeof(extra), "Retry-After: %d\r\n", retry_after);
+        send_json_ex(sock, 429, extra,
+                     "{\"success\":false,\"code\":\"RATE_LIMITED\","
+                     "\"message\":\"Too many failed login attempts. Please wait 60 seconds.\"}");
+        return;
+    }
+
     char username[64];
     char password[64];
     if (json_extract_string(body, "username", username, sizeof(username)) != 0 ||
@@ -466,20 +522,41 @@ static void handle_login(SOCKET sock, const char *body) {
         return;
     }
 
-    if (strcmp(username, DEMO_ADMIN_USER) != 0 || strcmp(password, DEMO_ADMIN_PASS) != 0) {
+    if (strlen(username) < 2 || strlen(username) > 32 || strlen(password) > 64) {
+        send_json_error(sock, 400, "INVALID_INPUT", "Invalid username or password length.");
+        return;
+    }
+
+    if (!security_verify_admin_login(username, password)) {
+        security_record_login_failure(g_req_client_ip);
+        security_log_event("LOGIN_FAILED", g_req_client_ip, username);
         send_json_error(sock, 401, "INVALID_CREDENTIALS", "Invalid administrator username or password.");
         return;
     }
 
+    security_reset_login_failures(g_req_client_ip);
+
     char session_token[65];
-    create_session(username, session_token, sizeof(session_token));
+    char csrf_token[33];
+    create_session(security_admin_username(),
+                   session_token, sizeof(session_token),
+                   csrf_token, sizeof(csrf_token));
+
+    char cookie_hdr[256];
+    snprintf(cookie_hdr, sizeof(cookie_hdr),
+             "Set-Cookie: smartlib_sid=%s; Path=/; HttpOnly; SameSite=Strict%s\r\n",
+             session_token,
+             g_req_is_https ? "; Secure" : "");
+
+    char esc_user[128];
+    json_escape(security_admin_username(), esc_user, sizeof(esc_user));
 
     char resp[512];
     snprintf(resp, sizeof(resp),
-             "{\"success\":true,\"token\":\"%s\","
-             "\"admin\":{\"username\":\"%s\",\"role\":\"Library Administrator (Demo)\"}}",
-             session_token, DEMO_ADMIN_USER);
-    send_json(sock, 200, resp);
+             "{\"success\":true,\"token\":\"%s\",\"csrf_token\":\"%s\","
+             "\"admin\":{\"username\":\"%s\",\"role\":\"Library Administrator\"}}",
+             session_token, csrf_token, esc_user);
+    send_json_ex(sock, 200, cookie_hdr, resp);
 }
 
 static void handle_health(SOCKET sock) {
@@ -550,6 +627,7 @@ static void handle_scan(SOCKET sock, const char *body) {
         return;
     }
     if (vres == QR_INVALID_FORMAT) {
+        security_log_event("INVALID_TOKEN_REJECTED", g_req_client_ip, "Rejected non-token QR payload");
         send_json_error(sock, 400, "INVALID_TOKEN_FORMAT",
                         "Invalid QR code format. QR codes must contain only a unique ID token (4-48 alphanumeric/-/_ chars).");
         return;
@@ -703,6 +781,19 @@ static void handle_dashboard(SOCKET sock) {
     free(resp);
 }
 
+static int is_valid_iso_date(const char *s) {
+    if (!s || s[0] == '\0') return 1; /* Empty means no filter */
+    if (strlen(s) != 10) return 0;
+    for (int i = 0; i < 10; i++) {
+        if (i == 4 || i == 7) {
+            if (s[i] != '-') return 0;
+        } else if (!isdigit((unsigned char)s[i])) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 static void handle_entries(SOCKET sock, const char *query) {
     char q[128];
     char date_filter[32];
@@ -710,6 +801,15 @@ static void handle_entries(SOCKET sock, const char *query) {
     get_query_param(query, "q", q, sizeof(q));
     get_query_param(query, "date", date_filter, sizeof(date_filter));
     get_query_param(query, "limit", limit_str, sizeof(limit_str));
+
+    if (!is_valid_iso_date(date_filter)) {
+        send_json_error(sock, 400, "INVALID_DATE", "Date filter must use YYYY-MM-DD format.");
+        return;
+    }
+    if (strlen(q) > 64) q[64] = '\0';
+    for (size_t i = 0; q[i] != '\0'; i++) {
+        if ((unsigned char)q[i] < 0x20) q[i] = ' ';
+    }
 
     int limit = atoi(limit_str);
     if (limit <= 0 || limit > 200) limit = 100;
@@ -853,6 +953,8 @@ static void handle_source_code(SOCKET sock, const char *query) {
         "src/main.c",
         "src/server.h",
         "src/server.c",
+        "src/security.h",
+        "src/security.c",
         "src/qr_scanner.h",
         "src/qr_scanner.c",
         "src/student_lookup.h",
@@ -937,7 +1039,50 @@ static void handle_source_code(SOCKET sock, const char *query) {
 /* HTTP Request Parser & Dispatcher                                           */
 /* -------------------------------------------------------------------------- */
 
+static void extract_header_value(const char *req_buf, const char *header_end,
+                                 const char *name, char *out, size_t out_size) {
+    out[0] = '\0';
+    size_t nlen = strlen(name);
+    const char *line = strstr(req_buf, "\r\n");
+    if (line) line += 2;
+    while (line && line < header_end) {
+        const char *eol = strstr(line, "\r\n");
+        if (!eol || eol > header_end) break;
+        if (str_ncasecmp(line, name, nlen) == 0 && line[nlen] == ':') {
+            const char *val = line + nlen + 1;
+            while (*val == ' ' && val < eol) val++;
+            size_t vlen = (size_t)(eol - val);
+            if (vlen >= out_size) vlen = out_size - 1;
+            memcpy(out, val, vlen);
+            out[vlen] = '\0';
+            return;
+        }
+        line = eol + 2;
+    }
+}
+
+static int is_same_origin(const char *origin, const char *host) {
+    if (!origin || origin[0] == '\0') return 1; /* Non-browser / same-origin without Origin */
+    if (!host || host[0] == '\0') return 0;
+    const char *p = strstr(origin, "://");
+    const char *origin_host = p ? (p + 3) : origin;
+    return str_casecmp(origin_host, host) == 0;
+}
+
 static void handle_client(SOCKET client_sock) {
+    /* Resolve peer IP for rate limiting and security audit logs */
+    snprintf(g_req_client_ip, sizeof(g_req_client_ip), "127.0.0.1");
+    struct sockaddr_in peer;
+#ifdef _WIN32
+    int peer_len = (int)sizeof(peer);
+#else
+    socklen_t peer_len = (socklen_t)sizeof(peer);
+#endif
+    if (getpeername(client_sock, (struct sockaddr *)&peer, &peer_len) == 0) {
+        snprintf(g_req_client_ip, sizeof(g_req_client_ip), "%s", inet_ntoa(peer.sin_addr));
+    }
+    g_req_is_https = 0;
+
     char *req_buf = (char *)malloc(MAX_REQUEST_SIZE + 1);
     if (!req_buf) {
         closesocket(client_sock);
@@ -957,7 +1102,6 @@ static void handle_client(SOCKET client_sock) {
         if (header_end == NULL) {
             header_end = strstr(req_buf, "\r\n\r\n");
             if (header_end != NULL) {
-                /* Look for Content-Length header */
                 const char *p = req_buf;
                 while (p < header_end) {
                     const char *eol = strstr(p, "\r\n");
@@ -966,6 +1110,12 @@ static void handle_client(SOCKET client_sock) {
                         content_length = atoi(p + 15);
                     }
                     p = eol + 2;
+                }
+                if (content_length < 0 || content_length > MAX_REQUEST_SIZE - (int)(header_end - req_buf) - 4) {
+                    send_json_error(client_sock, 413, "PAYLOAD_TOO_LARGE", "Request body exceeds maximum allowed size.");
+                    free(req_buf);
+                    closesocket(client_sock);
+                    return;
                 }
             }
         }
@@ -993,6 +1143,38 @@ static void handle_client(SOCKET client_sock) {
         return;
     }
 
+    char xff[128], proto[32], host_hdr[128], origin_hdr[256];
+    char auth_header[256], cookie_hdr[512], csrf_hdr[128];
+    extract_header_value(req_buf, header_end, "X-Forwarded-For", xff, sizeof(xff));
+    if (xff[0] != '\0') {
+        char *comma = strchr(xff, ',');
+        if (comma) *comma = '\0';
+        snprintf(g_req_client_ip, sizeof(g_req_client_ip), "%s", xff);
+    }
+    extract_header_value(req_buf, header_end, "X-Forwarded-Proto", proto, sizeof(proto));
+    extract_header_value(req_buf, header_end, "Host", host_hdr, sizeof(host_hdr));
+    extract_header_value(req_buf, header_end, "Origin", origin_hdr, sizeof(origin_hdr));
+    extract_header_value(req_buf, header_end, "Authorization", auth_header, sizeof(auth_header));
+    extract_header_value(req_buf, header_end, "Cookie", cookie_hdr, sizeof(cookie_hdr));
+    extract_header_value(req_buf, header_end, "X-CSRF-Token", csrf_hdr, sizeof(csrf_hdr));
+
+    if (str_casecmp(proto, "https") == 0) {
+        g_req_is_https = 1;
+    } else if (str_casecmp(proto, "http") == 0 && host_hdr[0] != '\0') {
+        /* Enforce HTTPS behind reverse proxy */
+        char redir[768];
+        int rlen = snprintf(redir, sizeof(redir),
+                            "HTTP/1.1 301 Moved Permanently\r\n"
+                            "Location: https://%s%s\r\n"
+                            "Content-Length: 0\r\n"
+                            "Connection: close\r\n\r\n",
+                            host_hdr, raw_target);
+        send_all(client_sock, redir, rlen);
+        free(req_buf);
+        closesocket(client_sock);
+        return;
+    }
+
     /* Split path and query string */
     char path[512] = {0};
     char query[512] = {0};
@@ -1007,25 +1189,6 @@ static void handle_client(SOCKET client_sock) {
         snprintf(path, sizeof(path), "%s", raw_target);
     }
 
-    /* Extract Authorization header */
-    char auth_header[256] = {0};
-    const char *line = strstr(req_buf, "\r\n");
-    if (line) line += 2;
-    while (line && line < header_end) {
-        const char *eol = strstr(line, "\r\n");
-        if (!eol || eol > header_end) break;
-        if (str_ncasecmp(line, "Authorization:", 14) == 0) {
-            const char *val = line + 14;
-            while (*val == ' ' && val < eol) val++;
-            size_t vlen = (size_t)(eol - val);
-            if (vlen >= sizeof(auth_header)) vlen = sizeof(auth_header) - 1;
-            memcpy(auth_header, val, vlen);
-            auth_header[vlen] = '\0';
-            break;
-        }
-        line = eol + 2;
-    }
-
     const char *body = header_end + 4;
 
     if (strncmp(path, "/api/", 5) != 0) {
@@ -1034,33 +1197,67 @@ static void handle_client(SOCKET client_sock) {
         } else {
             serve_static_file(client_sock, path);
         }
-    } else if (strcmp(path, "/api/health") == 0 && strcmp(method, "GET") == 0) {
-        handle_health(client_sock);
-    } else if (strcmp(path, "/api/source") == 0 && strcmp(method, "GET") == 0) {
-        handle_source_code(client_sock, query);
-    } else if (strcmp(path, "/api/login") == 0 && strcmp(method, "POST") == 0) {
-        handle_login(client_sock, body);
-    } else if (strcmp(path, "/api/logout") == 0 && strcmp(method, "POST") == 0) {
-        invalidate_bearer_token(auth_header);
-        send_json(client_sock, 200, "{\"success\":true,\"message\":\"Logged out.\"}");
     } else {
-        /* All remaining API routes require an authenticated administrator session */
-        if (!validate_bearer_token(auth_header)) {
-            send_json_error(client_sock, 401, "UNAUTHORIZED", "Administrator login required.");
-        } else if (strcmp(path, "/api/scan") == 0 && strcmp(method, "POST") == 0) {
-            handle_scan(client_sock, body);
-        } else if (strcmp(path, "/api/manual-entry") == 0 && strcmp(method, "POST") == 0) {
-            handle_manual_entry(client_sock, body);
-        } else if (strcmp(path, "/api/dashboard") == 0 && strcmp(method, "GET") == 0) {
-            handle_dashboard(client_sock);
-        } else if (strcmp(path, "/api/entries") == 0 && strcmp(method, "GET") == 0) {
-            handle_entries(client_sock, query);
-        } else if (strcmp(path, "/api/reports") == 0 && strcmp(method, "GET") == 0) {
-            handle_reports(client_sock, query);
-        } else if (strcmp(path, "/api/demo/students") == 0 && strcmp(method, "GET") == 0) {
-            handle_demo_students(client_sock);
+        /* Global API rate limiting */
+        int retry_after = 0;
+        if (!security_check_rate_limit(g_req_client_ip, RATE_BUCKET_API, &retry_after)) {
+            security_log_event("API_RATE_LIMIT", g_req_client_ip, path);
+            char extra[64];
+            snprintf(extra, sizeof(extra), "Retry-After: %d\r\n", retry_after);
+            send_json_ex(client_sock, 429, extra,
+                         "{\"success\":false,\"code\":\"RATE_LIMITED\",\"message\":\"Rate limit exceeded. Slow down requests.\"}");
+            free(req_buf);
+            closesocket(client_sock);
+            return;
+        }
+
+        /* Restrict CORS / cross-origin POSTs */
+        if (strcmp(method, "POST") == 0 && !is_same_origin(origin_hdr, host_hdr)) {
+            security_log_event("CORS_ORIGIN_BLOCKED", g_req_client_ip, origin_hdr);
+            send_json_error(client_sock, 403, "FORBIDDEN_ORIGIN", "Cross-origin POST requests are not allowed.");
+            free(req_buf);
+            closesocket(client_sock);
+            return;
+        }
+
+        if (strcmp(path, "/api/health") == 0 && strcmp(method, "GET") == 0) {
+            handle_health(client_sock);
+        } else if (strcmp(path, "/api/source") == 0 && strcmp(method, "GET") == 0) {
+            handle_source_code(client_sock, query);
+        } else if (strcmp(path, "/api/login") == 0 && strcmp(method, "POST") == 0) {
+            handle_login(client_sock, body);
+        } else if (strcmp(path, "/api/logout") == 0 && strcmp(method, "POST") == 0) {
+            invalidate_session(cookie_hdr, auth_header);
+            char clr[160];
+            snprintf(clr, sizeof(clr),
+                     "Set-Cookie: smartlib_sid=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict%s\r\n",
+                     g_req_is_https ? "; Secure" : "");
+            send_json_ex(client_sock, 200, clr, "{\"success\":true,\"message\":\"Logged out.\"}");
         } else {
-            send_json_error(client_sock, 404, "NOT_FOUND", "API endpoint not found.");
+            char expected_csrf[33];
+            int used_cookie = 0;
+            if (!validate_session(cookie_hdr, auth_header, expected_csrf, sizeof(expected_csrf), &used_cookie)) {
+                security_log_event("UNAUTHORIZED_ACCESS", g_req_client_ip, path);
+                send_json_error(client_sock, 401, "UNAUTHORIZED", "Administrator login required.");
+            } else if (used_cookie && strcmp(method, "POST") == 0 &&
+                       !security_constant_time_eq(csrf_hdr, expected_csrf)) {
+                security_log_event("CSRF_VALIDATION_FAILED", g_req_client_ip, path);
+                send_json_error(client_sock, 403, "CSRF_FAILED", "Invalid or missing CSRF token.");
+            } else if (strcmp(path, "/api/scan") == 0 && strcmp(method, "POST") == 0) {
+                handle_scan(client_sock, body);
+            } else if (strcmp(path, "/api/manual-entry") == 0 && strcmp(method, "POST") == 0) {
+                handle_manual_entry(client_sock, body);
+            } else if (strcmp(path, "/api/dashboard") == 0 && strcmp(method, "GET") == 0) {
+                handle_dashboard(client_sock);
+            } else if (strcmp(path, "/api/entries") == 0 && strcmp(method, "GET") == 0) {
+                handle_entries(client_sock, query);
+            } else if (strcmp(path, "/api/reports") == 0 && strcmp(method, "GET") == 0) {
+                handle_reports(client_sock, query);
+            } else if (strcmp(path, "/api/demo/students") == 0 && strcmp(method, "GET") == 0) {
+                handle_demo_students(client_sock);
+            } else {
+                send_json_error(client_sock, 404, "NOT_FOUND", "API endpoint not found.");
+            }
         }
     }
 
@@ -1136,8 +1333,7 @@ int server_start(int port, const char *frontend_dir, int allow_lan) {
         }
     }
     printf("[server] Serving static files from: %s\n", g_frontend_dir);
-    printf("[server] Demo admin login -> username: %s | password: %s\n",
-           DEMO_ADMIN_USER, DEMO_ADMIN_PASS);
+    printf("[server] Security: salted SHA-256 auth, HttpOnly/SameSite cookies, CSRF, rate-limit, CSP enabled\n");
     fflush(stdout);
 
     while (g_running) {

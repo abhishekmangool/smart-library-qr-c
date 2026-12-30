@@ -1,5 +1,6 @@
 #include "library_db.h"
 #include "qr_scanner.h"
+#include "security.h"
 #include "server.h"
 #include "student_lookup.h"
 
@@ -64,11 +65,14 @@ int main(int argc, char *argv[]) {
     SetConsoleCtrlHandler(console_ctrl_handler, TRUE);
     CreateDirectoryA("database", NULL);
 #else
+    umask(0077); /* Restrict created SQLite DBs and security.log to owner-only (0600) */
     signal(SIGPIPE, SIG_IGN);
     signal(SIGINT, posix_signal_handler);
     signal(SIGTERM, posix_signal_handler);
-    mkdir("database", 0755);
+    mkdir("database", 0700);
 #endif
+
+    security_init();
 
     printf("============================================================\n");
     printf("  QR-Based Smart Library Entry Management System (C Backend)\n");

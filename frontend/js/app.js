@@ -154,8 +154,8 @@
 
     try {
       const res = await api.login(loginUser.value.trim(), loginPass.value);
-      if (res.ok && res.data.token) {
-        api.setSession(res.data.token, res.data.admin?.username || loginUser.value.trim());
+      if (res.ok && (res.data.csrf_token || res.data.token)) {
+        api.setSession(res.data.csrf_token || res.data.token, res.data.admin?.username || loginUser.value.trim());
         await enterDashboard();
       } else {
         loginErr.textContent = res.data.message || "Invalid credentials.";

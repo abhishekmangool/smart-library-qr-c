@@ -8,6 +8,8 @@ gcc -std=c99 -O2 -Wall -Wextra -Isrc -Ivendor/sqlite3 -c src/main.c -o src/main.
 if errorlevel 1 goto :error
 gcc -std=c99 -O2 -Wall -Wextra -Isrc -Ivendor/sqlite3 -c src/server.c -o src/server.o
 if errorlevel 1 goto :error
+gcc -std=c99 -O2 -Wall -Wextra -Isrc -Ivendor/sqlite3 -c src/security.c -o src/security.o
+if errorlevel 1 goto :error
 gcc -std=c99 -O2 -Wall -Wextra -Isrc -Ivendor/sqlite3 -c src/qr_scanner.c -o src/qr_scanner.o
 if errorlevel 1 goto :error
 gcc -std=c99 -O2 -Wall -Wextra -Isrc -Ivendor/sqlite3 -c src/student_lookup.c -o src/student_lookup.o
@@ -18,7 +20,7 @@ gcc -std=c99 -O2 -Wall -Wextra -Isrc -Ivendor/sqlite3 -c src/reports.c -o src/re
 if errorlevel 1 goto :error
 
 echo Linking library_server.exe...
-gcc src/main.o src/server.o src/qr_scanner.o src/student_lookup.o src/library_db.o src/reports.o vendor/sqlite3/sqlite3.o -o library_server.exe -lws2_32
+gcc src/main.o src/server.o src/security.o src/qr_scanner.o src/student_lookup.o src/library_db.o src/reports.o vendor/sqlite3/sqlite3.o -o library_server.exe -lws2_32 -ladvapi32
 if errorlevel 1 goto :error
 
 echo.
